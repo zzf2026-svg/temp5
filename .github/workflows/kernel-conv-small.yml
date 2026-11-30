@@ -31,7 +31,16 @@ jobs:
             CASE_CONV_IMAGE="ghcr.io/zzf2026-svg/qwen35-kernel-wheels:$CASE_CONV_TAG"
             docker build --network=none --platform=linux/amd64 --provenance=false \
               --tag "$CASE_CONV_IMAGE" "$RUNNER_TEMP/conv-small-images/images/$CASE_CONV_TAG"
-            docker push "$CASE_CONV_IMAGE"
+            CASE_CONV_PUSHED=0
+            for CASE_CONV_ATTEMPT in 1 2 3; do
+              if docker push "$CASE_CONV_IMAGE"; then
+                CASE_CONV_PUSHED=1
+                break
+              fi
+              printf 'PUSH_RETRY GROUP=%s ATTEMPT=%s\n' "$CASE_CONV_TAG" "$CASE_CONV_ATTEMPT"
+              sleep 5
+            done
+            [[ "$CASE_CONV_PUSHED" == 1 ]]
             docker image inspect "$CASE_CONV_IMAGE" --format '{{json .RepoDigests}}' >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Extract all actual image groups and verify the original wheel again
