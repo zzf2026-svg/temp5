@@ -1,0 +1,36 @@
+name: Publish one small FLA wheel
+
+on:
+  push:
+    branches: [wheel-bundle-20261130]
+    paths:
+      - .github/workflows/kernel-wheel-single.yml
+      - tools/wheel_bundle/prepare_single_wheel.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-single:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch and verify the one official wheel
+        run: python3 -B tools/wheel_bundle/prepare_single_wheel.py --output "$RUNNER_TEMP/qwen-single-fla"
+      - name: Build single-wheel file transport image
+        run: |
+          docker build --network=none --platform=linux/amd64 --provenance=false \
+            --tag ghcr.io/zzf2026-svg/qwen35-kernel-wheels:fla-0.6.0 \
+            "$RUNNER_TEMP/qwen-single-fla/image"
+      - name: Publish the small image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+          docker push ghcr.io/zzf2026-svg/qwen35-kernel-wheels:fla-0.6.0
+          docker image inspect ghcr.io/zzf2026-svg/qwen35-kernel-wheels:fla-0.6.0 \
+            --format '{{json .RepoDigests}}' >> "$GITHUB_STEP_SUMMARY"
