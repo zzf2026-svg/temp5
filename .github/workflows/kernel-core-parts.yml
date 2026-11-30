@@ -1,0 +1,36 @@
+name: Publish FLA core wheel in four smaller images
+
+on:
+  push:
+    branches: [wheel-bundle-20261130]
+    paths:
+      - .github/workflows/kernel-core-parts.yml
+      - tools/wheel_bundle/prepare_core_parts.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-core-parts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch and hash-check the original core wheel then split it
+        run: python3 -B tools/wheel_bundle/prepare_core_parts.py --output "$RUNNER_TEMP/core-wheel-parts"
+      - name: Authenticate to the existing package
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+      - name: Publish four independent small images
+        run: |
+          for CASE_CORE_TAG in core-part-{00..03}; do
+            CASE_CORE_IMAGE="ghcr.io/zzf2026-svg/qwen35-kernel-wheels:$CASE_CORE_TAG"
+            docker build --network=none --platform=linux/amd64 --provenance=false \
+              --tag "$CASE_CORE_IMAGE" "$RUNNER_TEMP/core-wheel-parts/images/$CASE_CORE_TAG"
+            docker push "$CASE_CORE_IMAGE"
+            docker image inspect "$CASE_CORE_IMAGE" --format '{{json .RepoDigests}}' >> "$GITHUB_STEP_SUMMARY"
+          done
