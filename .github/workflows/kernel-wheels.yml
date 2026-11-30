@@ -1,0 +1,43 @@
+name: Publish Qwen kernel wheel files
+
+on:
+  push:
+    branches: [wheel-bundle-20261130]
+    paths:
+      - .github/workflows/kernel-wheels.yml
+      - tools/wheel_bundle/prepare_bundle.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch and verify original official wheels
+        run: python3 -B tools/wheel_bundle/prepare_bundle.py --output "$RUNNER_TEMP/qwen-wheel-bundle"
+      - name: Build file transport image
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          CASE_WHEEL_IMAGE="ghcr.io/${OWNER,,}/qwen35-kernel-wheels:cp312-torch210-cu128-20261130"
+          printf 'CASE_WHEEL_IMAGE=%s\n' "$CASE_WHEEL_IMAGE" >> "$GITHUB_ENV"
+          docker build --network=none --platform=linux/amd64 --provenance=false \
+            --build-arg "SOURCE_REPOSITORY=${{ github.server_url }}/${{ github.repository }}" \
+            --tag "$CASE_WHEEL_IMAGE" "$RUNNER_TEMP/qwen-wheel-bundle/image"
+      - name: Publish wheel image to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+          docker push "$CASE_WHEEL_IMAGE"
+          docker image inspect "$CASE_WHEEL_IMAGE" --format '{{json .RepoDigests}}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Explain file-only image
+        run: |
+          printf '%s\n' 'File transport only. Extract /bundle without starting the container.' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' 'GPU kernel compatibility and training performance remain unverified.' >> "$GITHUB_STEP_SUMMARY"
