@@ -1,0 +1,27 @@
+name: Add short default Qwen wheel image tag
+
+on:
+  push:
+    branches: [wheel-bundle-20261130]
+    paths: [.github/workflows/kernel-wheels-latest.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  add-latest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Add latest alias to verified existing image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+          docker buildx imagetools create --prefer-index=false \
+            --tag ghcr.io/zzf2026-svg/qwen35-kernel-wheels:latest \
+            ghcr.io/zzf2026-svg/qwen35-kernel-wheels@sha256:de28452eebc3ad5764d298e09c9251d572e575d7b74343f4e54c4d6d9724cc04
+          docker buildx imagetools inspect ghcr.io/zzf2026-svg/qwen35-kernel-wheels:latest
