@@ -1,0 +1,51 @@
+name: Publish convolution wheel with small download layers
+
+on:
+  push:
+    branches: [wheel-bundle-20261130]
+    paths:
+      - .github/workflows/kernel-conv-small.yml
+      - tools/wheel_bundle/prepare_conv_small_layers.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-conv-small:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch original wheel, split small layers and verify full reconstruction
+        run: python3 -B tools/wheel_bundle/prepare_conv_small_layers.py --output "$RUNNER_TEMP/conv-small-images"
+      - name: Authenticate to the existing package
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+      - name: Publish twelve sequential transport groups
+        run: |
+          for CASE_CONV_TAG in conv-small-{00..11}; do
+            CASE_CONV_IMAGE="ghcr.io/zzf2026-svg/qwen35-kernel-wheels:$CASE_CONV_TAG"
+            docker build --network=none --platform=linux/amd64 --provenance=false \
+              --tag "$CASE_CONV_IMAGE" "$RUNNER_TEMP/conv-small-images/images/$CASE_CONV_TAG"
+            docker push "$CASE_CONV_IMAGE"
+            docker image inspect "$CASE_CONV_IMAGE" --format '{{json .RepoDigests}}' >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Extract all actual image groups and verify the original wheel again
+        run: |
+          mkdir "$RUNNER_TEMP/conv-actual-images"
+          CASE_CONV_CID=
+          trap 'if [[ -n "$CASE_CONV_CID" ]]; then docker rm "$CASE_CONV_CID" >/dev/null; fi' EXIT
+          for CASE_CONV_TAG in conv-small-{00..11}; do
+            CASE_CONV_CID="$(docker create --pull=never "ghcr.io/zzf2026-svg/qwen35-kernel-wheels:$CASE_CONV_TAG")"
+            docker cp "$CASE_CONV_CID:/bundle/." "$RUNNER_TEMP/conv-actual-images/"
+            docker rm "$CASE_CONV_CID" >/dev/null
+            CASE_CONV_CID=
+          done
+          cmp "$RUNNER_TEMP/conv-small-images/common/conv-manifest.json" "$RUNNER_TEMP/conv-actual-images/conv-manifest.json"
+          cmp "$RUNNER_TEMP/conv-small-images/common/restore_conv.py" "$RUNNER_TEMP/conv-actual-images/restore_conv.py"
+          python3 -I -S -B "$RUNNER_TEMP/conv-actual-images/restore_conv.py" \
+            "$RUNNER_TEMP/conv-actual-images" "$RUNNER_TEMP/conv-actual-wheelhouse"
