@@ -1,0 +1,44 @@
+name: Publish remaining wheel files in small images
+
+on:
+  push:
+    branches: [wheel-bundle-20261130]
+    paths:
+      - .github/workflows/kernel-wheels-split.yml
+      - tools/wheel_bundle/prepare_split_transports.py
+      - tools/wheel_bundle/extract_bundle.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-split:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Authenticate to the existing package
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+      - name: Extract verified published source files without starting a container
+        run: |
+          CASE_SOURCE_IMAGE=ghcr.io/zzf2026-svg/qwen35-kernel-wheels@sha256:de28452eebc3ad5764d298e09c9251d572e575d7b74343f4e54c4d6d9724cc04
+          docker pull --platform=linux/amd64 "$CASE_SOURCE_IMAGE"
+          CASE_BUNDLE_CONTAINER="$(docker create --pull=never --platform=linux/amd64 "$CASE_SOURCE_IMAGE")"
+          trap 'docker rm "$CASE_BUNDLE_CONTAINER" >/dev/null' EXIT
+          docker cp "$CASE_BUNDLE_CONTAINER:/bundle" "$RUNNER_TEMP/source-bundle"
+          python3 -B tools/wheel_bundle/prepare_split_transports.py \
+            --bundle "$RUNNER_TEMP/source-bundle" --output "$RUNNER_TEMP/split-wheel-images"
+      - name: Publish small independent images sequentially
+        run: |
+          for CASE_TRANSPORT_TAG in fla-core-0.6.0 deps-20261130 conv-part-{00..11}; do
+            CASE_TRANSPORT_IMAGE="ghcr.io/zzf2026-svg/qwen35-kernel-wheels:$CASE_TRANSPORT_TAG"
+            docker build --network=none --platform=linux/amd64 --provenance=false \
+              --tag "$CASE_TRANSPORT_IMAGE" "$RUNNER_TEMP/split-wheel-images/images/$CASE_TRANSPORT_TAG"
+            docker push "$CASE_TRANSPORT_IMAGE"
+            docker image inspect "$CASE_TRANSPORT_IMAGE" --format '{{json .RepoDigests}}' >> "$GITHUB_STEP_SUMMARY"
+          done
